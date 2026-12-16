@@ -1,0 +1,60 @@
+name: Deploy to GitHub Pages
+# Teil-Repo des Spielleitertools. Gemeinsamer Code (Kopfzeile, Bögen, Schriften …)
+# kommt beim Veröffentlichen aus dem Haupt-Repo einmoritz-spec/Spielleitertool.
+# Stündlicher Lauf: übernimmt Änderungen am gemeinsamen Code; ohne Änderung wird nichts veröffentlicht.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "23 * * * *"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: teil
+      - uses: actions/checkout@v4
+        with:
+          repository: einmoritz-spec/Spielleitertool
+          path: haupt
+          sparse-checkout: |
+            assets
+            bookviewer
+            css
+            creator
+            icons
+            js
+            shared
+            tools
+          sparse-checkout-cone-mode: true
+      - name: Prüfen, ob sich etwas geändert hat
+        id: neu
+        run: |
+          stand="$(git -C haupt rev-parse --short=10 HEAD)-$(git -C teil rev-parse --short=10 HEAD)"
+          alt="$(curl -fsS "https://einmoritz-spec.github.io/${GITHUB_REPOSITORY#*/}/stand.txt" || true)"
+          echo "Stand neu: $stand, veröffentlicht: $alt"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$stand" = "$alt" ]; then echo "los=nein" >> "$GITHUB_OUTPUT"; else echo "los=ja" >> "$GITHUB_OUTPUT"; fi
+      - name: Seite zusammenstellen
+        if: steps.neu.outputs.los == 'ja'
+        run: python3 haupt/tools/seite_bauen.py --haupt haupt --teil teil --repo "${GITHUB_REPOSITORY#*/}" --out _site
+      - uses: actions/configure-pages@v5
+        if: steps.neu.outputs.los == 'ja'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.neu.outputs.los == 'ja'
+        with:
+          path: _site
+      - id: deployment
+        if: steps.neu.outputs.los == 'ja'
+        uses: actions/deploy-pages@v4
